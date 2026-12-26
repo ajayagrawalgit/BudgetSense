@@ -42,6 +42,7 @@ jobs:
     permissions:
       contents: write # push the update branch
       pull-requests: write # open the PR
+      actions: read # read the repository's Actions permission settings
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -63,6 +64,22 @@ jobs:
 
       - name: Install dependencies
         run: flutter pub get
+
+      # The repository setting gates whether the default GITHUB_TOKEN may
+      # create pull requests. Check it early so the failure is actionable
+      # instead of a 403 after all the dependency work.
+      - name: Verify repository allows Actions to create pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          can=$(gh api "repos/${{ github.repository }}/actions/permissions/workflow" --jq '.can_approve_pull_request_reviews' 2>/dev/null || echo "unknown")
+          if [ "$can" = "false" ]; then
+            echo "::error::This repository blocks GitHub Actions from creating pull requests."
+            echo "Enable Settings -> Actions -> General -> 'Allow GitHub Actions to create and approve pull requests', then re-run this workflow."
+            exit 1
+          fi
+          echo "Repository PR creation setting: ${can}"
 
       # ---------------------------------------------------------------
       # 1. Record the "before" picture so the PR body can explain itself.
@@ -213,7 +230,7 @@ jobs:
 
       - name: Open pull request
         if: steps.diff.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@v6
+        uses: peter-evans/create-pull-request@v7.0.11
         with:
           branch: ${{ env.BRANCH }}
           delete-branch: true
